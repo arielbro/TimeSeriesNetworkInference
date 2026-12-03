@@ -1,9 +1,9 @@
 """Loading and plotting behind paper_figures.ipynb.
 
 Reads the per-network score files an inference experiment wrote under inferred_models/generated/<experiment>,
-and draws three figures per experiment: the accuracy panels (hit-rate, edge-set similarity, edge-sign
-agreement), the run-time panels (training time, fraction of networks reaching the time limit), and the fraction
-of networks whose inference failed. Each panel is a bar per method, or a line per method along a swept parameter (K, network size).
+and draws four figures per experiment: the hit-rate on all nodes alone, the accuracy panels (hit-rate on varying
+nodes, edge-set similarity, edge-sign agreement), the run-time panels (training time, fraction of networks
+reaching the time limit), and the fraction of networks whose inference failed. Each panel is a bar per method, or a line per method along a swept parameter (K, network size).
 
 The scoring rules follow post_generals_analysis.ipynb, so the numbers match its figures:
   - a network a method has no output for, while another method of the same condition does, counts as a failure:
@@ -92,7 +92,8 @@ METRICS = {
     'time_limit': ("Reaching the Time Limit", "fraction of networks reaching the time limit", False),
     'failed': ("Failed Inference", "fraction of networks with failed inference", False),
 }
-ACCURACY_PANELS = ['hit_rate', 'hit_rate_varying', 'edge', 'sign']
+HIT_RATE_PANELS = ['hit_rate']
+ACCURACY_PANELS = ['hit_rate_varying', 'edge', 'sign']
 TIME_PANELS = ['timing', 'time_limit']
 FAILED_PANELS = ['failed']
 
@@ -286,17 +287,6 @@ def load_experiment(exp_dir, sweep=None, methods=METHODS):
         print("  pooling several parameter combinations per bar/point:",
               sorted({v for v in df['variant'].unique()}))
     return df.drop(columns='variant')
-
-
-def varying_hit_rate_differs(df, threshold):
-    """(whether some method's mean hit-rate on varying nodes differs from its hit-rate on all nodes by at least
-    threshold, at some sub-experiment and sweep value; the largest such difference)."""
-    means = (df[df['metric'].isin(['hit_rate', 'hit_rate_varying'])]
-             .groupby(['sub', 'method', 'x', 'metric'], dropna=False)['value'].mean().unstack('metric'))
-    if 'hit_rate_varying' not in means:
-        return False, np.nan
-    gap = float((means['hit_rate'] - means['hit_rate_varying']).abs().max())
-    return gap >= threshold, gap
 
 
 # ---- computing missing score files -------------------------------------------------------------------------
@@ -743,16 +733,12 @@ def metric_subplots_figure(panels, metric, title=None, x_labels=None, ncols=None
     return fig
 
 
-def experiment_figures(df, title, x_label=None, show_varying=None, varying_gap_threshold=0.1):
-    """(accuracy figure, run-time figure, failed-inference figure) of one experiment. The hit-rate on varying nodes is drawn when
-    show_varying says so, or, when it is None, when it differs from the hit-rate on all nodes by at least
-    varying_gap_threshold for some method (see varying_hit_rate_differs)."""
-    if show_varying is None:
-        show_varying, gap = varying_hit_rate_differs(df, varying_gap_threshold)
-        print("  largest all-nodes vs varying-nodes hit-rate gap: {:.3f} -> varying-nodes panel {}".format(
-            gap, "drawn" if show_varying else "left out"))
-    accuracy_panels = [m for m in ACCURACY_PANELS if show_varying or m != 'hit_rate_varying']
-    return (panels_figure(df, accuracy_panels, title, x_label),
+def experiment_figures(df, title, x_label=None):
+    """(hit-rate figure, accuracy figure, run-time figure, failed-inference figure) of one experiment. The hit-rate
+    figure has the hit-rate on all nodes alone; the accuracy figure the hit-rate on varying nodes beside the edge
+    panels."""
+    return (panels_figure(df, HIT_RATE_PANELS, title, x_label),
+            panels_figure(df, ACCURACY_PANELS, title, x_label),
             panels_figure(df, TIME_PANELS, title, x_label),
             panels_figure(df, FAILED_PANELS, title, x_label))
 
