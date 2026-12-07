@@ -2,7 +2,8 @@ import os
 import shutil
 from attractor_learning import graphs
 from synthetic_data_generation.graph_generation.our_methods import generate_random_graphs, \
-    generate_scaffold_network, parse_added_edge_fraction, randomize_reference_graph, FULL_SCAFFOLD
+    generate_scaffold_network, parse_added_edge_fraction, randomize_reference_graph, FULL_SCAFFOLD, \
+    EDGESWAP_PKN_ATTEMPTS
 from concurrent.futures import ProcessPoolExecutor
 import random
 from synthetic_data_generation.time_series_generation.our_methods import generate_experiments_data
@@ -77,7 +78,8 @@ def network_data_is_complete(graph_path):
 # Options added after data was already being generated, with the default that reproduces the earlier
 # behavior. At that default they are left out of the fingerprint, so a directory recorded before the option
 # existed still matches and is continued rather than regenerated.
-_FINGERPRINT_OMITTED_AT_DEFAULT = {"hide_scaffold_directions": False, "replicas_per_network": 1}
+_FINGERPRINT_OMITTED_AT_DEFAULT = {"hide_scaffold_directions": False, "edgeswap_pkn": False,
+                                   "replicas_per_network": 1}
 
 
 def replica_paths(graph_path, n_replicas):
@@ -116,6 +118,7 @@ _NAMED_FLAGS = (
     ("preserve_truth_ratio", "keeptruthratio", True),
     ("preserve_input_nodes_on_add", "keepinputs", False),
     ("hide_scaffold_directions", "hidedir", False),
+    ("edgeswap_pkn", "edgeswap", False),
 )
 _NAMED_FLAG_OPTIONS = {name for name, _, _ in _NAMED_FLAGS}
 
@@ -280,6 +283,11 @@ def main():
                    action='append',
                    help='after the scaffold edge noise, add (v, u) for every scaffold edge (u, v), so inference '
                         'is given which nodes interact but not in which direction')
+    p.add_argument('--edgeswap_pkn', required=False, default=None, type=parse_bool_option,
+                   action='append',
+                   help='after the scaffold edge noise (and before hide_scaffold_directions), make '
+                        '{} attempts at degree-preserving edge swaps, so the scaffold keeps every node\'s in- and '
+                        'out-degree but is otherwise uninformative'.format(EDGESWAP_PKN_ATTEMPTS))
     p.add_argument('--scaffold_network_added_edge_fraction', required=False,
                    type=parse_added_edge_fraction, action='append',
                    help='fraction of the reference graph\'s edges to add to the scaffold, or "all" for a '
@@ -370,6 +378,10 @@ def main():
         if kwargs.get('scaffold_network_added_edge_fraction') == FULL_SCAFFOLD and \
                 not kwargs.get('preserve_input_nodes_on_add'):
             kwargs['hide_scaffold_directions'] = False
+        # And edgeswap_pkn on any full scaffold: a swap of (a, b), (c, d) needs (a, d) and (c, b) to be
+        # missing, and the full scaffold has every edge into each node that has any, so no swap succeeds.
+        if kwargs.get('scaffold_network_added_edge_fraction') == FULL_SCAFFOLD:
+            kwargs['edgeswap_pkn'] = False
         comb_str = "-".join([comb_str] + set_flags_name_parts(kwargs))
         if comb_str in generated_comb_strs:
             print("Skipping {}: already generated in this run - it differs from that combination only in "
