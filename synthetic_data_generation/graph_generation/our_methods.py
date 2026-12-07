@@ -11,6 +11,9 @@ import random
 # edges. Kept here rather than in generate.py so the option parser and this function agree on the spelling.
 FULL_SCAFFOLD = "all"
 
+# Swap attempts made by edgeswap_pkn (see _edgeswap_scaffold).
+EDGESWAP_PKN_ATTEMPTS = 10000
+
 
 def parse_added_edge_fraction(value):
     """configargparse `type` for --scaffold_network_added_edge_fraction: a float, or FULL_SCAFFOLD ("all")
@@ -62,6 +65,8 @@ def generate_scaffold_network(G, **kwargs):
     :param added_edge_frac: fraction of current amount of edges to add. |E'|=(1+added_edge_frac)|E|.
         The string "all" instead gives the full scaffold - every possible edge, so inference is
         unconstrained by the scaffold's topology - in which case removed_edge_frac is ignored.
+    :param edgeswap_pkn: (kwarg, default False) after the noise, randomize the scaffold by degree-preserving
+        edge swaps, so it keeps every node's in- and out-degree but nothing else about G. See _edgeswap_scaffold.
     :param hide_scaffold_directions: (kwarg, default False) after the noise, add (v, u) for every edge (u, v),
         so the scaffold carries no edge directions. See _finalize_scaffold.
     :param G:
@@ -114,13 +119,42 @@ def generate_scaffold_network(G, **kwargs):
     return _finalize_scaffold(scaffold, **kwargs)
 
 
+def _edgeswap_scaffold(scaffold, n_attempts=EDGESWAP_PKN_ATTEMPTS):
+    """Degree-preserving randomization of the scaffold's edges, in place: each attempt picks two edges (a, b)
+    and (c, d) uniformly and replaces them with (a, d) and (c, b), unless either already exists. Every node
+    keeps its in- and out-degree, so input nodes stay inputs. Self-loops may be created, as the scaffold noise
+    draws from every ordered pair; with them allowed, these swaps connect all graphs with the given degrees.
+
+    Not Network.randomize_edges_by_switching: that samples from a set of Vertex objects, whose iteration order
+    follows string hashing and so differs between processes - a seeded run would not reproduce its scaffold -
+    and it never creates self-loops, so it only removes them. On a full scaffold no swap succeeds."""
+    edges = list(scaffold.edges)
+    if len(edges) < 2:
+        return
+    existing_edges = set(edges)
+    for _ in range(n_attempts):
+        i, j = random.sample(range(len(edges)), 2)
+        (a, b), (c, d) = edges[i], edges[j]
+        if (a, d) in existing_edges or (c, b) in existing_edges:
+            continue
+        existing_edges.difference_update(((a, b), (c, d)))
+        existing_edges.update(((a, d), (c, b)))
+        edges[i], edges[j] = (a, d), (c, b)
+    scaffold.edges = edges
+
+
 def _finalize_scaffold(scaffold, **kwargs):
     """Last step of generate_scaffold_network, after the edge addition and removal noise.
 
     With hide_scaffold_directions, every edge (u, v) also puts (v, u) in the scaffold, so inference sees
     which pairs interact but not which way. That is applied to the noisy edge set, so an edge the noise added
     is mirrored like any other, and an edge it removed in both directions stays out. It overrides
-    preserve_input_nodes_on_add: an input node with an outgoing edge gets the mirrored edge as an input."""
+    preserve_input_nodes_on_add: an input node with an outgoing edge gets the mirrored edge as an input.
+
+    With edgeswap_pkn, the edges are first randomized by _edgeswap_scaffold. That comes before the mirroring,
+    so with both set the scaffold is a mirrored random graph rather than a randomized mirrored one."""
+    if kwargs.get('edgeswap_pkn', False):
+        _edgeswap_scaffold(scaffold)
     if kwargs.get('hide_scaffold_directions', False):
         existing_edges = set(scaffold.edges)
         mirrored_edges = []
