@@ -1,3 +1,4 @@
+import json
 import os
 import random
 from attractor_learning import graphs
@@ -345,3 +346,27 @@ def sparse_jaccard_score(x, y):
     if n_union == 0:
         return 1.0
     return n_intersection / float(n_union)
+
+
+def saved_network_edges(path):
+    """The (source name, target name) edges of a network file graphs.Network.save wrote, read off its node-link
+    JSON without building the vertices' functions, which Network.load would."""
+    with open(path) as f:
+        data = json.load(f)
+    return {(edge["source"], edge["target"]) for edge in data["edges" if "edges" in data else "links"]}
+
+
+_pkn_edge_scores = {}
+
+
+def pkn_edge_score(data_net_dir):
+    """The PKN's own edge score in one data network directory: the Jaccard similarity of scaffold_network.json's
+    edge set with true_network.json's - what edge_accuracy_score.npy would hold for a model that returned the
+    PKN unchanged (the set form of sparse_jaccard_score over models_to_edge_vectors, 1.0 when both are empty).
+    Cached per directory."""
+    if data_net_dir not in _pkn_edge_scores:
+        true_edges = saved_network_edges(os.path.join(data_net_dir, "true_network.json"))
+        pkn_edges = saved_network_edges(os.path.join(data_net_dir, "scaffold_network.json"))
+        union = true_edges | pkn_edges
+        _pkn_edge_scores[data_net_dir] = len(true_edges & pkn_edges) / float(len(union)) if union else 1.0
+    return _pkn_edge_scores[data_net_dir]
